@@ -5,8 +5,8 @@
 font_alias
     字体别名 → ``<a:latin>`` / ``<a:ea>`` / ``<a:cs>`` 三字体槽。以 run 的 ``ea``
     槽（其次 ``latin`` 槽）作为源字体名查别名表；命中就写该族三槽，别名表外的
-    字体保留拉丁槽、只补东亚槽（不把符号字体覆盖掉），没有显式字体则写角色默认
-    族三槽。
+    字体保留已有的 ``latin`` / ``cs`` 槽、只补东亚槽（不把符号字体覆盖掉），没有
+    显式字体则写角色默认族三槽。
 punct_compress
     全角标点挤压。连续标点（相邻两侧任一是全角标点）按半宽挤压，做法是把 run 拆
     成多段、给被挤压的段写 ``<a:rPr spc>`` 负字距；行首 / 行尾半宽交给
@@ -241,6 +241,11 @@ class CJKLayoutPass:
         family: FontFamily,
         report: LayoutReport,
     ) -> None:
+        # 先把 run 的字号补齐，再算段落首行缩进：缩进必须基于最终字号，
+        # 否则 fix 写出的缩进会与 verify 按 run 字号判定的期望值不一致。
+        for run in ooxml.paragraph_runs(paragraph):
+            report.runs += 1
+            self._apply_run(run, style, family, report)
         size_pt = (
             ooxml.paragraph_font_size_pt(paragraph)
             or style.font_size_pt
@@ -262,9 +267,6 @@ class CJKLayoutPass:
             ea_line_break=True,
         )
         report.paragraphs_styled += 1
-        for run in ooxml.paragraph_runs(paragraph):
-            report.runs += 1
-            self._apply_run(run, style, family, report)
         report.punct_squeezed += self._squeeze_punctuation(paragraph, size_pt)
 
     def _apply_run(
@@ -283,10 +285,15 @@ class CJKLayoutPass:
             ooxml.write_font_slots(rPr, resolved.slots())
             report.fonts_resolved += 1
         elif source_name:
-            # 别名表外的字体（符号字体、客户自有字体）：保留拉丁槽，只补东亚槽，
-            # 中文才不会落到不可用字体上。
+            # 别名表外的字体（符号字体、客户自有字体）：保留已有的 latin / cs 槽，
+            # 只把东亚槽补成模板族字体，中文才不会落到不可用字体上，也不覆盖原拉丁字体。
             ooxml.write_font_slots(
-                rPr, ooxml.FontSlots(latin=source_name, ea=family.ea, cs=source_name)
+                rPr,
+                ooxml.FontSlots(
+                    latin=source.latin or source_name,
+                    ea=family.ea,
+                    cs=source.cs or source_name,
+                ),
             )
             report.fonts_defaulted += 1
         else:

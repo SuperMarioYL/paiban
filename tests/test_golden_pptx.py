@@ -10,6 +10,7 @@ LLM 只决定页序，版式是确定性的：所以这里走无 key 的规则�
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from pathlib import Path
@@ -205,6 +206,53 @@ def test_template_family_type_scale_reaches_the_file(
 
 
 # --------------------------------------------------------------------------- #
+# 外部 deck：fix 写出的首行缩进基于最终 run 字号
+# --------------------------------------------------------------------------- #
+
+
+def test_fix_indent_matches_final_size_for_defrpr_only_deck(tmp_path: Path) -> None:
+    path = tmp_path / "defrpr-only.pptx"
+    external_deck("defrpr-only").save(path)
+
+    result = CliRunner().invoke(
+        cli.app, ["fix", str(path), "--template", "courseware"]
+    )
+
+    assert result.exit_code == 0, plain(result)
+    assert deck.verify(path, template="courseware").ok
+    assert_body_indent_matches_final_size(path)
+
+
+def test_fix_indent_matches_final_size_for_mixed_runs_deck(tmp_path: Path) -> None:
+    path = tmp_path / "mixed-runs.pptx"
+    external_deck("mixed-runs").save(path)
+
+    result = CliRunner().invoke(
+        cli.app, ["fix", str(path), "--template", "courseware"]
+    )
+
+    assert result.exit_code == 0, plain(result)
+    assert deck.verify(path, template="courseware").ok
+    assert_body_indent_matches_final_size(path)
+
+
+@pytest.mark.parametrize("kind", ["no-size", "explicit-12"])
+def test_fix_keeps_verify_green_for_size_control_decks(
+    tmp_path: Path, kind: str
+) -> None:
+    path = tmp_path / f"{kind}.pptx"
+    external_deck(kind).save(path)
+
+    result = CliRunner().invoke(
+        cli.app, ["fix", str(path), "--template", "courseware"]
+    )
+
+    assert result.exit_code == 0, plain(result)
+    assert deck.verify(path, template="courseware").ok
+    assert_body_indent_matches_final_size(path)
+
+
+# --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
 
@@ -318,6 +366,57 @@ def raw_deck() -> ooxml.Pptx:
             ),
         )
     )
+
+
+def external_deck(kind: str) -> ooxml.Pptx:
+    """外部工具产出的 deck：正文字号只存在于 defRPr 或混排 run 里。"""
+    deck = raw_deck()
+    for body in deck.iter_text_bodies():
+        if body.role != ooxml.TEXT_ROLE_BODY:
+            continue
+        for paragraph in body.paragraphs:
+            runs = ooxml.paragraph_runs(paragraph)
+            if kind == "defrpr-only":
+                for run in runs:
+                    rPr = run.find(_A_RPR)
+                    if rPr is not None:
+                        rPr.attrib.pop("sz", None)
+                paragraph.get_or_add_pPr().get_or_add_defRPr().set("sz", "1200")
+            elif kind == "mixed-runs":
+                first = runs[0]
+                ooxml.write_run_font_size(ooxml.run_properties(first), 12.0)
+                new_run = copy.deepcopy(first)
+                ooxml.set_run_text(new_run, "续写")
+                new_rPr = new_run.find(_A_RPR)
+                if new_rPr is not None:
+                    new_rPr.attrib.pop("sz", None)
+                first.addnext(new_run)
+            elif kind == "explicit-12":
+                for run in runs:
+                    ooxml.write_run_font_size(ooxml.run_properties(run), 12.0)
+            elif kind != "no-size":
+                raise ValueError(f"unknown external deck kind: {kind}")
+    return deck
+
+
+def assert_body_indent_matches_final_size(path: Path) -> None:
+    """正文段落的首行缩进都等于 2 × 最终 run 字号。"""
+    pptx = ooxml.Pptx.open(path)
+    checked = 0
+    for body in pptx.iter_text_bodies():
+        if body.role != ooxml.TEXT_ROLE_BODY:
+            continue
+        for paragraph in body.paragraphs:
+            sizes = [
+                ooxml.run_font_size_pt(run)
+                for run in ooxml.paragraph_runs(paragraph)
+            ]
+            assert sizes and all(size is not None for size in sizes)
+            final_size = max(sizes)
+            layout = ooxml.read_paragraph_layout(paragraph.pPr)
+            assert layout.indent_emu == ooxml.points_to_emu(2 * final_size)
+            checked += 1
+    assert checked > 0
 
 
 def projection(path: Path) -> list:

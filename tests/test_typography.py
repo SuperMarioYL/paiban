@@ -6,10 +6,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from pptx.oxml.ns import qn
+from typer.testing import CliRunner
 
-from paiban import ooxml, typography
+from paiban import cli, ooxml, typography
 
 # 段落属性断言用的固定字号：缩进按它换算，避免落到 FALLBACK_FONT_SIZE_PT。
 BODY_SIZE_PT = 20.0
@@ -251,6 +254,39 @@ def test_pass_resolves_the_alias_of_the_source_font() -> None:
     assert ooxml.read_font_slots(run.find(_A_RPR)) == ooxml.FontSlots(
         latin="Times New Roman", ea="SimSun", cs="Times New Roman"
     )
+
+
+def test_fix_preserves_existing_slots_when_ea_font_is_unlisted(tmp_path: Path) -> None:
+    """未命中的东亚字体只补 ea 槽：已有 latin / cs 槽保留；别名命中与 Symbol-only 不变。"""
+    cases = (
+        (
+            ooxml.FontSlots(latin="Arial", ea="方正小标宋简体", cs="Arial"),
+            ooxml.FontSlots(latin="Arial", ea="Microsoft YaHei", cs="Arial"),
+        ),
+        (
+            ooxml.FontSlots(latin="Wingdings"),
+            ooxml.FontSlots(latin="Wingdings", ea="Microsoft YaHei", cs="Wingdings"),
+        ),
+        (
+            ooxml.FontSlots(ea="宋体"),
+            ooxml.FontSlots(
+                latin="Times New Roman", ea="SimSun", cs="Times New Roman"
+            ),
+        ),
+    )
+    runner = CliRunner()
+    for index, (source, expected) in enumerate(cases):
+        deck = tiny_deck("中文要点")
+        run = first_run(deck)
+        ooxml.write_font_slots(ooxml.run_properties(run), source)
+        path = tmp_path / f"deck-{index}.pptx"
+        deck.save(path)
+
+        result = runner.invoke(cli.app, ["fix", str(path), "--template", "report"])
+        assert result.exit_code == 0, result.output
+
+        fixed = ooxml.Pptx.open(path)
+        assert ooxml.read_font_slots(first_run(fixed).find(_A_RPR)) == expected
 
 
 def test_pass_does_not_touch_text_content() -> None:
