@@ -10,13 +10,16 @@ LLM 只决定页序，版式是确定性的：所以这里走无 key 的规则�
 
 from __future__ import annotations
 
+import base64
 import copy
+import io
 import json
 import re
 from pathlib import Path
 
 import pytest
-from pptx.enum.shapes import MSO_SHAPE_TYPE
+from pptx import Presentation
+from pptx.enum.shapes import MSO_SHAPE_TYPE, PP_PLACEHOLDER
 from pptx.oxml.ns import qn
 from typer.testing import CliRunner
 
@@ -442,3 +445,107 @@ def projection(path: Path) -> list:
                 )
             )
     return snapshot
+
+
+# --------------------------------------------------------------------------- #
+# picture 占位符：verify 不能把它漏报成 0 张
+# --------------------------------------------------------------------------- #
+
+# 1x1 透明 PNG，够 python-pptx 解析尺寸即可。
+_TINY_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+)
+
+
+def picture_placeholder_deck():
+    """默认版式 8（Picture with Caption）的 picture 占位符里填入图片。"""
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[8])
+    slide.shapes.title.text = "图表标题"
+    picture_placeholder = None
+    for placeholder in slide.placeholders:
+        kind = placeholder.placeholder_format.type
+        if kind == PP_PLACEHOLDER.PICTURE:
+            picture_placeholder = placeholder
+        elif kind == PP_PLACEHOLDER.BODY:
+            placeholder.text = "中文说明文字"
+    assert picture_placeholder is not None
+    picture_placeholder.insert_picture(io.BytesIO(_TINY_PNG))
+    return presentation
+
+
+def regular_picture_deck():
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[5])
+    slide.shapes.title.text = "图片标题"
+    slide.shapes.add_picture(io.BytesIO(_TINY_PNG), 0, 0)
+    return presentation
+
+
+def picture_shape_count(path: Path) -> int:
+    pptx = ooxml.Pptx.open(path)
+    return sum(
+        1
+        for slide in pptx.presentation.slides
+        for shape in slide.shapes
+        if shape._element.tag == qn("p:pic")
+    )
+
+
+def verify_report(path: Path, template: str = "report") -> tuple[int, dict, str]:
+    result = CliRunner().invoke(
+        cli.app, ["verify", str(path), "--template", template, "--json"]
+    )
+    payload = json.loads(plain(result))
+    return result.exit_code, payload, plain(result)
+
+
+def real_shapes_finding(payload: dict) -> dict:
+    return next(
+        finding for finding in payload["findings"] if finding["check"] == "real_shapes"
+    )
+
+
+def test_verify_counts_picture_placeholder_after_fix(tmp_path: Path) -> None:
+    path = tmp_path / "placeholder.pptx"
+    picture_placeholder_deck().save(path)
+
+    fixed = CliRunner().invoke(cli.app, ["fix", str(path), "--template", "report"])
+    assert fixed.exit_code == 0, plain(fixed)
+    assert picture_shape_count(path) == 1  # fix 不改动图片
+
+    exit_code, payload, _ = verify_report(path)
+
+    assert exit_code == 1
+    assert payload["ok"] is False
+    finding = real_shapes_finding(payload)
+    assert finding["level"] == deck.LINT_WARN
+    assert "图片 1 张" in finding["detail"]
+
+
+def test_verify_counts_regular_picture_control(tmp_path: Path) -> None:
+    path = tmp_path / "picture.pptx"
+    regular_picture_deck().save(path)
+
+    fixed = CliRunner().invoke(cli.app, ["fix", str(path), "--template", "report"])
+    assert fixed.exit_code == 0, plain(fixed)
+
+    exit_code, payload, _ = verify_report(path)
+
+    assert exit_code == 1
+    assert payload["ok"] is False
+    assert "图片 1 张" in real_shapes_finding(payload)["detail"]
+
+
+def test_verify_reports_no_picture_for_image_free_deck(tmp_path: Path) -> None:
+    source = raw_deck()
+    source.save(path := tmp_path / "no-picture.pptx")
+
+    fixed = CliRunner().invoke(cli.app, ["fix", str(path), "--template", "report"])
+    assert fixed.exit_code == 0, plain(fixed)
+
+    exit_code, payload, _ = verify_report(path)
+
+    assert exit_code == 0
+    assert payload["ok"] is True
+    assert "图片 0 张" in real_shapes_finding(payload)["detail"]

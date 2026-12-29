@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields
 from pathlib import Path
@@ -94,6 +95,7 @@ _PLAIN_SECTION = re.compile(r"^(?:[一二三四五六七八九十]+[、.．]|\d+
 _PLAIN_HEADING_MAX_CHARS = 40
 _BULLET = re.compile(r"^([ \t]*)([-*+]|\d+[.)])[ \t]+(.*)$")
 _HORIZONTAL_RULE = re.compile(r"^([-*_])\1{2,}$")
+_FRONTMATTER_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*\s*:")
 _FENCE = re.compile(r"^\s*(?:```|~~~)")
 # 行内标记：deck 里不该出现 markdown 记号，读入时就地去掉。
 _INLINE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -108,7 +110,7 @@ _INLINE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 
 def _read_markdown(path: Path, *, plain: bool) -> tuple[str, tuple[DocBlock, ...]]:
     """解析 markdown（``plain=True`` 时按 .txt 处理：额外识别中文编号标题行）。"""
-    lines = _strip_frontmatter(path.read_text(encoding="utf-8").splitlines())
+    lines = _strip_frontmatter(path.read_text(encoding="utf-8-sig").splitlines())
     blocks: list[DocBlock] = []
     paragraph: list[str] = []
     in_fence = False
@@ -199,13 +201,39 @@ def _strip_inline(text: str) -> str:
 
 
 def _strip_frontmatter(lines: list[str]) -> list[str]:
-    """去掉文件开头的 YAML frontmatter；没有成对的 ``---`` 就不动。"""
+    """去掉文件开头的 YAML frontmatter；只有候选块确像 YAML 时才剥离。
+
+    首尾两个 ``---`` 之间也可能是普通正文（以水平分隔线开头的稿子），所以候选块必须
+    非空、至少有一行顶层 ``key:``，且不含 markdown 标题 / 分隔线 / 列表块行；否则原样
+    返回所有行，避免把正文区块当 frontmatter 静默丢掉。
+    """
     if not lines or lines[0].strip() != "---":
         return lines
     for index, line in enumerate(lines[1:], start=1):
         if line.strip() == "---":
-            return lines[index + 1 :]
+            if _is_frontmatter_block(lines[1:index]):
+                return lines[index + 1 :]
+            return lines
     return lines
+
+
+def _is_frontmatter_block(lines: Sequence[str]) -> bool:
+    has_key = False
+    has_content = False
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        has_content = True
+        if (
+            _ATX_HEADING.match(stripped)
+            or _HORIZONTAL_RULE.match(stripped)
+            or _BULLET.match(line)
+        ):
+            return False
+        if _FRONTMATTER_KEY.match(line):
+            has_key = True
+    return has_content and has_key
 
 
 def _first_heading_title(blocks: Sequence[DocBlock]) -> str:
@@ -271,6 +299,9 @@ DEFAULT_MODEL = "deepseek-chat"
 DEFAULT_BASE_URL = "https://api.deepseek.com"
 API_KEY_ENV = "DEEPSEEK_API_KEY"
 BASE_URL_ENV = "DEEPSEEK_BASE_URL"
+# 出页预算 60 秒：单次请求显式短超时且不重试，挂起上游时快速降级规则切分。
+DEEPSEEK_TIMEOUT_S = 30.0
+DEEPSEEK_MAX_RETRIES = 0
 
 PLAN_SYSTEM_PROMPT = """\
 你是中文演示文稿的结构编辑。把用户给的课程稿 / 汇报稿改写成幻灯片页序。
@@ -336,7 +367,12 @@ def _default_client() -> OpenAI | None:
     if not api_key:
         return None
     base_url = os.environ.get(BASE_URL_ENV, "").strip() or DEFAULT_BASE_URL
-    return OpenAI(api_key=api_key, base_url=base_url)
+    return OpenAI(
+        api_key=api_key,
+        base_url=base_url,
+        timeout=DEEPSEEK_TIMEOUT_S,
+        max_retries=DEEPSEEK_MAX_RETRIES,
+    )
 
 
 def _rules_plan(outline: DocOutline, reason: str) -> SlidePlan:
@@ -387,22 +423,34 @@ def _parse_slides(payload: str) -> tuple[ooxml.Slide, ...]:
     slides: list[ooxml.Slide] = []
     for entry in entries:
         if not isinstance(entry, Mapping):
-            continue
-        raw_bullets = entry.get("bullets")
-        items = raw_bullets if isinstance(raw_bullets, list) else ()
-        bullets = tuple(ooxml.Bullet(text) for text in map(_as_text, items) if text)
-        title = _as_text(entry.get("title"))
-        notes = _as_text(entry.get("notes"))
+            raise ValueError("模型返回的 slides 里有不是对象的条目")
+        title = _model_text(entry, "title")
+        notes = _model_text(entry, "notes")
+        bullets = _model_bullets(entry)
         if not title and not bullets and not notes:
-            continue
+            raise ValueError("模型返回的 slides 里有标题、要点、备注全空的条目")
         slides.append(_slide(title, bullets, notes))
     if not slides:
         raise ValueError("模型返回的 slides 是空的")
     return tuple(slides)
 
 
-def _as_text(value: Any) -> str:
-    return "" if value is None else str(value).strip()
+def _model_text(entry: Mapping[str, Any], field: str) -> str:
+    value = entry.get(field)
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError(f"模型返回的 {field} 必须是字符串")
+    return value.strip()
+
+
+def _model_bullets(entry: Mapping[str, Any]) -> tuple[ooxml.Bullet, ...]:
+    if "bullets" not in entry:
+        return ()
+    raw = entry["bullets"]
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        raise ValueError("模型返回的 bullets 必须是字符串列表")
+    return tuple(ooxml.Bullet(item.strip()) for item in raw if item.strip())
 
 
 @dataclass
@@ -568,6 +616,39 @@ def _parse_style(
 # --------------------------------------------------------------------------- #
 
 
+def _same_file(source: Path, target: Path) -> bool:
+    """输出路径是否指向输入文档本身（含 ./、绝对路径与已存在文件的硬链接）。"""
+    try:
+        if source.resolve() == target.resolve():
+            return True
+    except OSError:
+        pass
+    try:
+        return source.exists() and target.exists() and os.path.samefile(source, target)
+    except OSError:
+        return False
+
+
+def save_atomic(pptx: ooxml.Pptx, target: str | Path) -> None:
+    """把 deck 原子写到目标路径：先写同目录临时文件，成功后 ``os.replace`` 替换。
+
+    直接保存会先截断目标文件，保存中途失败会留下打不开的半成品 zip；失败时删除临时
+    文件，原目标字节保持不变。
+    """
+    target_path = Path(target)
+    descriptor, temp_name = tempfile.mkstemp(
+        dir=target_path.parent, prefix=f".{target_path.name}.", suffix=".tmp"
+    )
+    os.close(descriptor)
+    temp_path = Path(temp_name)
+    try:
+        pptx.save(temp_path)
+        os.replace(temp_path, target_path)
+    except BaseException:
+        temp_path.unlink(missing_ok=True)
+        raise
+
+
 @dataclass(frozen=True)
 class BuildResult:
     """一次 ``build`` 的结果：产物路径、用的页序方案、版式统计、lint 报告。"""
@@ -594,9 +675,14 @@ def build_deck(
 ) -> BuildResult:
     """长文档 → 中文模板族 deck，写完 .pptx 后顺手 lint 一次（生成即验收）。
 
-    ``out`` 缺省时与输入同目录同名、换 ``.pptx`` 后缀。
+    ``out`` 缺省时与输入同目录同名、换 ``.pptx`` 后缀。输出路径不能解析到输入文档
+    本身，否则抛 ``ValueError``，避免把源稿覆盖成 OOXML 包。
     """
-    outline = read_document(source)
+    source_path = Path(source)
+    target = Path(out) if out is not None else source_path.with_suffix(".pptx")
+    if _same_file(source_path, target):
+        raise ValueError("输出路径不能与输入文档相同")
+    outline = read_document(source_path)
     deck_template = load_template(template)
     plan = plan_slides(outline, client=client, model=model)
     pptx = ooxml.emit(plan.deck(outline.title), deck_template.spec)
@@ -604,8 +690,7 @@ def build_deck(
         body_style=deck_template.body_style,
         title_style=deck_template.title_style,
     ).apply(pptx)
-    target = Path(out) if out is not None else Path(source).with_suffix(".pptx")
-    pptx.save(target)
+    save_atomic(pptx, target)
     report = lint(
         pptx,
         path=target,
@@ -661,6 +746,8 @@ WPS_ROUNDTRIP_CHECKLIST: tuple[WPSRoundtripStep, ...] = (
 
 # <a:rPr> 的 ``spc`` 是只读复核用：写侧原语在 ooxml.write_character_spacing。
 _A_RPR = qn("a:rPr")
+# 普通图片与填入图片的 picture 占位符都序列化成 <p:pic>。
+_P_PIC = qn("p:pic")
 
 
 @dataclass(frozen=True)
@@ -889,7 +976,7 @@ def _count_pictures(shapes) -> int:
     for shape in shapes:
         if isinstance(shape, GroupShape):
             total += _count_pictures(shape.shapes)
-        elif shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
+        elif shape.shape_type == MSO_SHAPE_TYPE.PICTURE or shape._element.tag == _P_PIC:
             total += 1
     return total
 

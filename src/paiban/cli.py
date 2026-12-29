@@ -11,10 +11,14 @@
 from __future__ import annotations
 
 import json
+import zipfile
+from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated, NoReturn, Optional
+from typing import Annotated, NoReturn, Optional, TypeVar
 
 import typer
+from docx.opc.exceptions import PackageNotFoundError as DocxPackageNotFoundError
+from pptx.exc import PackageNotFoundError as PptxPackageNotFoundError
 
 from . import deck, ooxml, typography
 
@@ -104,10 +108,9 @@ def verify_command(
     出现 ``warn`` 时退出码 1，方便接进 CI 或交付前的闸门。``--json`` 把同一份报告
     输出成 JSON（字段见 ``deck.LintReport.to_dict``），退出码语义不变。
     """
-    try:
-        report = deck.verify(path, template=template)
-    except ValueError as error:
-        _fail(error)
+    report = _run_or_fail(
+        lambda: deck.verify(path, template=template), context=f"打不开 {path}"
+    )
     if json_output:
         typer.echo(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
     else:
@@ -134,7 +137,7 @@ def fix_command(
         title_style=deck_template.title_style,
     ).apply(pptx)
     target = Path(out) if out is not None else path
-    pptx.save(target)
+    deck.save_atomic(pptx, target)
     report = deck.lint(
         pptx,
         path=target,
@@ -153,6 +156,28 @@ def fix_command(
 # --------------------------------------------------------------------------- #
 
 
+_T = TypeVar("_T")
+
+# 文档包打不开时 python-pptx / python-docx / zipfile 可能抛出的异常：都走 CLI 的
+# 用户错误边界（退出码 2），不能逃逸成 traceback 与退出码 1（与 lint warn 冲突）。
+_PACKAGE_ERRORS = (
+    PptxPackageNotFoundError,
+    DocxPackageNotFoundError,
+    zipfile.BadZipFile,
+    KeyError,
+)
+
+
+def _run_or_fail(action: Callable[[], _T], *, context: str | None = None) -> _T:
+    """执行 CLI 动作，把用户输入错误统一转成退出码 2。"""
+    try:
+        return action()
+    except ValueError as error:
+        _fail(error)
+    except _PACKAGE_ERRORS as error:
+        _fail(f"{context}：{error}" if context else error)
+
+
 def _build(
     source: Path,
     *,
@@ -160,24 +185,18 @@ def _build(
     template: str,
     model: str,
 ) -> deck.BuildResult:
-    try:
-        return deck.build_deck(source, template=template, out=out, model=model)
-    except ValueError as error:
-        _fail(error)
+    return _run_or_fail(
+        lambda: deck.build_deck(source, template=template, out=out, model=model),
+        context=f"读不出文档 {source}",
+    )
 
 
 def _load_template(name: str) -> deck.DeckTemplate:
-    try:
-        return deck.load_template(name)
-    except ValueError as error:
-        _fail(error)
+    return _run_or_fail(lambda: deck.load_template(name))
 
 
 def _open_deck(path: Path) -> ooxml.Pptx:
-    try:
-        return ooxml.Pptx.open(path)
-    except (ValueError, KeyError) as error:
-        _fail(f"打不开 {path}：{error}")
+    return _run_or_fail(lambda: ooxml.Pptx.open(path), context=f"打不开 {path}")
 
 
 def _fail(error: Exception) -> NoReturn:
