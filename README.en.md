@@ -139,6 +139,8 @@ paiban build 课程稿.md -o 课件.pptx --template courseware
 
 Slide order comes from the document structure: the cover uses the document title, each content slide is titled after its section, bullets come from that section's list items (prose paragraphs when there are none), and prose paragraphs become speaker notes. A slide holds at most six bullets; the overflow goes to a "（续）" (continued) slide instead of being dropped.
 
+Input and output cannot be the same file: a `-o` path pointing at the input document is rejected with exit code 2 so the source is never overwritten; saves write a same-directory temporary file and replace the target atomically, so a failed save cannot truncate an existing file.
+
 ### `paiban verify`: layout lint
 
 ```bash
@@ -153,7 +155,7 @@ paiban verify 课件.pptx --json          # machine-readable JSON report
 | `punct_compress` | Paragraphs with consecutive full-width punctuation | The punctuation that should be compressed carries no negative spacing (a negative value elsewhere in the paragraph does not count) |
 | `paragraph_layout` | First-line indent / line spacing / alignment | Indent is not two characters, spacing is not 1.5, or alignment disagrees with the template |
 | `kinsoku` | `eaLnBrk` | A paragraph does not explicitly enable East Asian line breaking and kinsoku |
-| `real_shapes` | Placeholders and pictures | A slide has no placeholder, or the deck contains pictures |
+| `real_shapes` | Placeholders and pictures | A slide has no placeholder, or the deck contains pictures (regular pictures and filled picture placeholders both count) |
 
 Exit code is 0 when every check is `ok` and 1 when anything warns, so it can gate CI or a delivery step. Point it at a `.pptx` produced by another tool and the differences show up in the report.
 
@@ -228,6 +230,8 @@ The two built-in families differ in their typography parameters: `report` uses 1
 | `DEEPSEEK_API_KEY` | Enables DeepSeek semantic segmentation | Unset → deterministic rule-based splitting |
 | `DEEPSEEK_BASE_URL` | OpenAI-compatible gateway | `https://api.deepseek.com` |
 
+DeepSeek requests use a fixed 30-second timeout with no automatic retry; a hanging upstream times out inside the 60-second build budget and falls back to rule-based splitting, with the reason printed in `页序来源`. A model response whose field shapes break the contract (for example `bullets` is not a list of strings) also falls back instead of silently dropping content.
+
 A template family is a JSON file holding both the master/placeholder mapping and the typography parameters:
 
 ```json
@@ -245,7 +249,7 @@ A template family is a JSON file holding both the master/placeholder mapping and
 
 ## <img src="https://api.iconify.design/tabler/currency-yen.svg?color=%236b7280" width="20" height="20" alt=""> Pricing
 
-The core CLI, the typography engine and the two built-in template families are MIT-licensed: run them locally with your own DeepSeek key. The paid side has two parts — **template families** and **hosted per-run** — and only the first is available today; the second is scheduled for v0.3.
+The core CLI, the typography engine and the two built-in template families are MIT-licensed: run them locally with your own DeepSeek key. The paid side has two parts — **template families** and **hosted per-run** — and only the first is available today; the second is planned with no date yet.
 
 ### 1. Chinese template family packs (available now)
 
@@ -258,15 +262,18 @@ A template family is this product's unit of value: one JSON file is one master m
 
 There are no accounts and no online payment yet, so the sale is **pay-and-receive**: order on 面包多 / 爱发电 / 知识星球, pay by WeChat or Alipay, and receive the family zip plus an activation note (drop it into `src/paiban/templates/` and it is reachable through `--template`). Corporate trainers and training providers are the first target buyers; open an issue describing your setting for per-seat or per-project pricing.
 
-### 2. Hosted per-run (v0.3, not live yet)
+### 2. Hosted per-run (planned, not live yet)
 
 Trainers and institutions that would rather not install anything or manage a key will be able to upload a long document and get a WPS-native, editable `.pptx` back. Planned pricing is ¥2 per document, ¥99 / month for trainers, ¥99 / seat / month for institutions, on Alibaba Cloud Function Compute with WeChat Pay. **This does not exist yet** — it is a local CLI only, and until the hosted tier ships the only thing you can pay for is a template family pack.
 
 ## <img src="https://api.iconify.design/tabler/map-2.svg?color=%236b7280" width="20" height="20" alt=""> Roadmap
 
 - **v0.1** — the Chinese typography engine written to OOXML attributes, long document → deck, the WPS round-trip checklist, a bilingual README, and an agent Skill. Golden attribute regression is green.
-- **v0.2 (current)** — three reproduced defects fixed: the six-bullets-per-slide cap now also applies on the model path, a numbered list in a `.txt` is no longer parsed as section headings, and `verify`'s punctuation check only credits the runs that actually carry the punctuation; `verify --json` emits a machine-readable report for a delivery pipeline; the recorded demo artifact and the site meta are now version-locked to `pyproject.toml`.
-- **v0.3** — more template families; punctuation compression rules extended for WPS version differences (needs measurement on real WPS builds); hosted per-run: upload a long document, get a WPS-native, editable `.pptx`, with accounts and online payment.
+- **v0.2** — three reproduced defects fixed: the six-bullets-per-slide cap now also applies on the model path, a numbered list in a `.txt` is no longer parsed as section headings, and `verify`'s punctuation check only credits the runs that actually carry the punctuation; `verify --json` emits a machine-readable report for a delivery pipeline; the recorded demo artifact and the site meta are now version-locked to `pyproject.toml`.
+- **v0.3 (current)** — ten reproduced defects fixed: `real_shapes` counts pictures inside picture placeholders; `fix` keeps existing latin / cs font slots for East Asian fonts outside the alias table; `build` refuses a `-o` path that is the input document; `build` and `fix` save atomically; frontmatter is stripped only when the block really looks like YAML; md / txt are decoded as `utf-8-sig` (BOM-safe); malformed model payloads fall back to rules; DeepSeek requests use an explicit 30-second timeout; `fix` computes the indent from the final run size; invalid or corrupt packages exit with code 2. Full list in [CHANGELOG.md](./CHANGELOG.md).
+- **v0.4 (planned)** — more template families; punctuation compression rules extended for WPS version differences (needs measurement on real WPS builds); hosted per-run: upload a long document, get a WPS-native, editable `.pptx`, with accounts and online payment.
+
+The template families, WPS version rules and hosted per-run listed on the original v0.1 roadmap did not ship in v0.3; they remain planned for later versions.
 
 ## <img src="https://api.iconify.design/tabler/alert-triangle.svg?color=%236b7280" width="20" height="20" alt=""> Known limitations
 
@@ -297,7 +304,10 @@ These five steps have to be done by hand in WPS; `verify` cannot replace them:
 | `不支持的输入格式` (unsupported input format) | The input is a PDF / image / video, which it does not read; convert it to markdown / txt / docx first |
 | `没有内置模板族` (no such built-in template family) | `--template` only accepts `report` / `courseware` |
 | The cover title is the file name | The document has no level-1 heading (and no recognisable numbered heading line for `.txt`); add one title line |
+| `输出路径不能与输入文档相同` (output path cannot be the input document) | `-o` points at the input document; choose another output path so the source is not overwritten |
+| `错误：打不开 …` (cannot open …, exit code 2) | The file is not a valid OOXML package or not a supported `.pptx` / `.docx`; check that WPS or Word can open it first |
 | `verify` reports a `font_alias` warning | The document uses a font outside the alias table; add it to the table or change the font name |
+| `verify` reports a `real_shapes` warning | The deck contains pictures (including a picture inside a picture placeholder), or a slide has no real placeholder |
 
 ## Development
 

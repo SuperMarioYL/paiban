@@ -1,8 +1,8 @@
 {
-  "recorded_at": "2026-11-25",
+  "recorded_at": "2026-12-30",
   "package": "paiban",
   "version": "0.3.0",
-  "platform": "Darwin arm64 / Python 3.12.13",
+  "platform": "Darwin arm64 / Python 3.14.4",
   "input": {
     "path": "fixtures/sample-longdoc.md",
     "bytes": 3541,
@@ -32,14 +32,14 @@
   "demo_gif": {
     "path": "assets/demo.gif",
     "source_script": "docs/demo.tape",
-    "frames": 576,
+    "frames": 577,
     "frame_duration_ms": 40,
-    "duration_sec": 23.04,
+    "duration_sec": 23.08,
     "size_px": [
       1400,
       660
     ],
-    "bytes": 230081,
+    "bytes": 230814,
     "degraded": false,
     "note": "vhs 真实录制的终端会话：帧数与时长见上面的 frames / duration_sec，不是静态占位图。"
   },

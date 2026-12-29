@@ -13,7 +13,7 @@
     "demo_source": "docs/demo-results.json",
     "content_version": "v0.3.0",
     "source_version": "v0.3.0",
-    "generated_at": "2026-11-25"
+    "generated_at": "2026-12-30"
   },
   "hero": {
     "eyebrow": {
@@ -86,8 +86,8 @@
       "en": "One recorded run"
     },
     "note": {
-      "zh": "在 Darwin arm64 / Python 3.12.13 上录制的终端会话（vhs，23.04 秒）：输入 fixtures/sample-longdoc.md（3541 字节，11 个小节），未设置 DEEPSEEK_API_KEY，页序由文档结构规则切分。",
-      "en": "A terminal session recorded on Darwin arm64 / Python 3.12.13 (vhs, 23.04 s): input fixtures/sample-longdoc.md (3541 bytes, 11 sections) with DEEPSEEK_API_KEY unset, so slide order came from document-structure rules."
+      "zh": "在 Darwin arm64 / Python 3.14.4 上录制的终端会话（vhs，23.08 秒）：输入 fixtures/sample-longdoc.md（3541 字节，11 个小节），未设置 DEEPSEEK_API_KEY，页序由文档结构规则切分。",
+      "en": "A terminal session recorded on Darwin arm64 / Python 3.14.4 (vhs, 23.08 s): input fixtures/sample-longdoc.md (3541 bytes, 11 sections) with DEEPSEEK_API_KEY unset, so slide order came from document-structure rules."
     },
     "source": "https://github.com/SuperMarioYL/paiban/blob/main/docs/demo-results.json",
     "steps": [
