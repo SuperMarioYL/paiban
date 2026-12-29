@@ -249,22 +249,22 @@ A template family is a JSON file holding both the master/placeholder mapping and
 
 ## <img src="https://api.iconify.design/tabler/currency-yen.svg?color=%236b7280" width="20" height="20" alt=""> Pricing
 
-The core CLI, the typography engine and the two built-in template families are MIT-licensed: run them locally with your own DeepSeek key. The paid side has two parts — **template families** and **hosted per-run** — and only the first is available today; the second is planned with no date yet.
+The core CLI, the typography engine and the two built-in template families are MIT-licensed: run them locally with your own DeepSeek key. The planned paid side has two parts — **template families** and **hosted per-run** — and neither is live yet: the CLI supports only the built-in `report` / `courseware` families and does not load external template files.
 
-### 1. Chinese template family packs (available now)
+### 1. Chinese template family packs (planned, not on sale yet)
 
 A template family is this product's unit of value: one JSON file is one master mapping plus one set of Chinese typography parameters, and it can be licensed on its own. The built-in `report` / `courseware` are the general-purpose tier; industry families for specific settings (corporate training, government and enterprise, university courseware) are licensed per family.
 
-| Option | Pilot price |
+| Option | Pilot price (not on sale) |
 | --- | --- |
 | Single family license | ¥299 / family |
 | All-families license (individual / small organisation) | ¥999 |
 
-There are no accounts and no online payment yet, so the sale is **pay-and-receive**: order on 面包多 / 爱发电 / 知识星球, pay by WeChat or Alipay, and receive the family zip plus an activation note (drop it into `src/paiban/templates/` and it is reachable through `--template`). Corporate trainers and training providers are the first target buyers; open an issue describing your setting for per-seat or per-project pricing.
+**There is no external template family pack to deliver yet, and no way to buy one.** `--template` only accepts the built-in `report` / `courseware` names (see `deck.BUILTIN_TEMPLATES`); dropping an extra JSON into `src/paiban/templates/` does not make it loadable, and wiring one in requires a code change outside the current version's scope. Per-seat and per-project pricing for corporate trainers and training providers is still under exploratory discussion — open an issue describing your setting.
 
 ### 2. Hosted per-run (planned, not live yet)
 
-Trainers and institutions that would rather not install anything or manage a key will be able to upload a long document and get a WPS-native, editable `.pptx` back. Planned pricing is ¥2 per document, ¥99 / month for trainers, ¥99 / seat / month for institutions, on Alibaba Cloud Function Compute with WeChat Pay. **This does not exist yet** — it is a local CLI only, and until the hosted tier ships the only thing you can pay for is a template family pack.
+Trainers and institutions that would rather not install anything or manage a key will be able to upload a long document and get a WPS-native, editable `.pptx` back. Planned pricing is ¥2 per document, ¥99 / month for trainers, ¥99 / seat / month for institutions, on Alibaba Cloud Function Compute with WeChat Pay. **This does not exist yet** — it is a local CLI only, and neither paid tier is live yet.
 
 ## <img src="https://api.iconify.design/tabler/map-2.svg?color=%236b7280" width="20" height="20" alt=""> Roadmap
 
