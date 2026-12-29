@@ -57,7 +57,7 @@ def clean_deck(path: Path) -> Path:
 
 
 def invoke(args: list[str]):
-    return CliRunner().invoke(cli.app, args)
+    return CliRunner(mix_stderr=False).invoke(cli.app, args)
 
 
 def assert_user_error(result) -> None:
@@ -112,7 +112,7 @@ def test_valid_markdown_build_still_succeeds(tmp_path: Path) -> None:
 
 def test_valid_deck_verify_and_json_still_succeed(tmp_path: Path) -> None:
     path = clean_deck(tmp_path / "clean.pptx")
-    runner = CliRunner()
+    runner = CliRunner(mix_stderr=False)
 
     text = runner.invoke(cli.app, ["verify", str(path)])
     assert text.exit_code == 0, plain(text.stderr)

@@ -46,7 +46,7 @@ def test_build_rejects_output_path_equal_to_source(tmp_path: Path) -> None:
     source.write_text("# 内训课程稿\n\n- 先写问题\n", encoding="utf-8")
     before = source.read_bytes()
     digest = sha256(source)
-    runner = CliRunner()
+    runner = CliRunner(mix_stderr=False)
 
     for out_arg in (str(source), str(tmp_path / "." / source.name), str(source.resolve())):
         result = runner.invoke(cli.app, ["build", str(source), "-o", out_arg])
